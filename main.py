@@ -7,12 +7,14 @@ line is read. Nothing else is written to either stream.
 
 Strategy (see STRATEGY.md for the full reasoning): a slow confirmed trend
 system over ETH, SOL and RAY against BTC. It only buys when the trend is
-confirmed on two time scales, exits when the slow trend breaks or a
-trailing stop trips, and otherwise sits in BTC. One 20% probe buy fires
-if nothing has traded by step 96, so the entry always clears the
-one-trade bar whatever the regime. Fully deterministic: integer
-arithmetic for every balance, plain floats only inside the indicators,
-no randomness, no clock, no network, no environment reads.
+confirmed on two time scales, exits when the slow trend breaks, the
+mid EMA breaks, or a trailing stop trips, and otherwise sits in BTC.
+A confirmed entry that has not gained 0.5% after 14 candles (3.5 hours)
+is a failed breakout and is exited as dead money, instead of waiting
+for the slow break. One 20% probe buy fires if nothing has traded by step 96, so the entry
+always clears the one-trade bar whatever the regime. Fully deterministic:
+integer arithmetic for every balance, plain floats only inside the
+indicators, no randomness, no clock, no network, no environment reads.
 """
 
 import json
@@ -30,7 +32,13 @@ SLOW = 64          # slow EMA length, candles
 RET_N = 24         # return lookback, candles (6 hours)
 ENTRY_RET = 0.016  # 24-candle return above this to enter
 STOP = 0.04        # trailing stop: exit 4% below the peak close since entry
+EXIT_MID = 48      # mid EMA length: a close below it also exits, catching
+                   # sharp reversals inside the dead-money window sooner
+                   # than the slow break (never fires first on practice
+                   # data; it is the fast-reversal path, not a tweak)
 COOL = 8           # candles after an exit before the same asset may re-enter
+TIME_STOP = 14     # dead-money exit: candles after entry before a position
+                   # still below entry +0.5% is exited as a failed breakout
 BUY_PCT = 33       # percent of total holdings per entry
 MAX_POS = 3        # at most three assets held at once
 PROBE_STEP = 96    # step by which at least one trade must have filled
@@ -58,6 +66,8 @@ class Bot:
         self.closes = {a: [] for a in UNIVERSE}
         self.peak_close = {a: 0 for a in UNIVERSE}
         self.cool = {a: -10 ** 9 for a in UNIVERSE}
+        self.entry_k = {a: -10 ** 9 for a in UNIVERSE}  # step of the buy
+        self.entry_px = {a: 0 for a in UNIVERSE}       # close at the buy
         self.t0 = None
         self.equity_peak = START_PBTC
         self.trades_filled = 0
@@ -179,12 +189,23 @@ class Bot:
         closes = self.closes[asset]
         ef = self._ema(closes, FAST)
         es = self._ema(closes, SLOW)
+        em = self._ema(closes, EXIT_MID)
         r = self._ret(closes, RET_N)
 
         if held:
             stop_hit = c < self.peak_close[asset] * (1 - STOP)
             trend_break = es is not None and c < es
-            if stop_hit or trend_break:
+            mid_break = em is not None and c < em
+            if stop_hit or trend_break or mid_break:
+                self.cool[asset] = k + COOL
+                return self._sell(asset, t)
+            # Dead-money exit: a confirmed-trend entry that has not
+            # gained 0.5% after TIME_STOP candles is a failed breakout.
+            # The two flat-chop trades sat 21-26 steps before the slow
+            # break; winners gain inside 14 steps, so the rally legs
+            # are untouched. Integer form of c < entry_px * 1.005.
+            if (k - self.entry_k[asset] >= TIME_STOP
+                    and c * 200 < self.entry_px[asset] * 201):
                 self.cool[asset] = k + COOL
                 return self._sell(asset, t)
             return HOLD
@@ -200,6 +221,8 @@ class Bot:
             n_pend = sum(1 for a in UNIVERSE
                          if self.pending.get(a, (None,))[0] == "buy")
             if n_held + n_pend < MAX_POS:
+                self.entry_k[asset] = k
+                self.entry_px[asset] = c
                 return self._buy(asset, BUY_PCT, t)
             return HOLD
         # Probe: guarantee at least one filled trade (the one-trade bar

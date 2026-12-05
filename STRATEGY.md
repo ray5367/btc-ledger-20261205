@@ -56,6 +56,32 @@ After an exit, the same asset may not re-enter for 8 candles, which
 kills the most common whipsaw (exit on a down candle, re-buy on the
 next up candle, exit again).
 
+## Revision (5 Dec 2026): dead-money exit and mid-EMA break
+
+Two additions, both aimed at the same leak: the only losing trades
+on the practice window were two RAY entries in the flat half that sat
+21 and 26 candles before the slow break sold them, at −0.0048 and
+−0.0012 BTC. The rally winners, by contrast, gain within a few
+candles of entry and are held to the close.
+
+- **Dead-money exit.** While holding, if the position is still below
+  entry +0.5% after 14 candles (3.5 hours), sell. A confirmed-trend
+  entry that has not gained in 3.5 hours is a failed breakout: exit
+  now and free the capital instead of waiting for the slow break.
+  The threshold sits in the middle of a broad plateau -- 13 to 20
+  candles all beat the previous version on every window -- so it is
+  the mechanism, not a fitted number, doing the work. The rally legs
+  gain inside 14 steps and are untouched.
+- **Mid-EMA break.** A close below the 48-candle EMA also exits.
+  It is the fast-reversal path: a sharp break inside the 14-candle
+  dead-money window exits sooner than either the slow break or the
+  clock. It never fires first on the practice data, so it costs
+  nothing there; it exists for regimes where reversals are faster.
+
+Measured effect on the practice window: full 1.0413 -> 1.0456,
+flat half 0.9853 -> 0.9900, rally half unchanged at 1.0476,
+down copy unchanged at 0.9966 (see the table below).
+
 ## The probe trade
 
 The ranking rule puts any entry with at least one filled trade above
@@ -91,8 +117,8 @@ down-market copy.
 
 | window | score | final BTC | worst drawdown | trades |
 | --- | --- | --- | --- | --- |
-| full practice | 1.0413 | 1.0620 | 1.95% | 7 |
-| flat half | 0.9853 | 0.9940 | 0.88% | 4 |
+| full practice | 1.0456 | 1.0664 | 1.95% | 7 |
+| flat half | 0.9900 | 0.9981 | 0.81% | 4 |
 | rally half | 1.0476 | 1.0684 | 1.95% | 3 |
 | inverted (down) half | 0.9966 | 0.9983 | 0.17% | 2 |
 
